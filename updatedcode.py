@@ -8129,8 +8129,8 @@ def _one_template_plan(edit: dict,lang="en") -> list:
             ink_height = max(box[3] for box in bounds) / 4 - ink_top
             line_height = max(line_height, ink_height + size * .15)
         text_h = (len(lines) - 1) * line_height + ink_height if lines is not None else float("inf")
-        if lines is None or text_h>h:
-            raise ValueError(f"{name} does not fit at the template's fixed {size:g} pt size. Shorten this text or choose another headline; the font will not be reduced.")
+        if lines is None or text_h + 2 > h:
+            raise ValueError(f"{name} does not fit its assigned area.")
         entries.append(dict(name=name,text="\n".join(lines),x=x,y=y+(h-text_h)/2 if center else y,
                             w=w,h=text_h+2,size=size,kind=key,bold="SemiBold" not in key,
                             font_name=ONE_SLIDER_FONT_FAMILIES[key],align=align,color=color,link=link,line_height=line_height,ink_top=ink_top))
@@ -8144,42 +8144,44 @@ def _one_template_plan(edit: dict,lang="en") -> list:
     if len(items)>ONE_SLIDER_MAX:raise ValueError(f"Choose up to {ONE_SLIDER_MAX} headlines for one slide.")
     _, panel_top, _, row_span = _one_story_panel(edit["topic"], len(items))
     preferred_scale = {1: 2.5, 2: 1.8, 3: 1.4, 4: 1.12}.get(len(items), 1)
-    for n,item in enumerate(items):
-        row_top = panel_top + n * row_span
-        text=(item.get("te") or {}).get("text","") if lang=="te" else item["text"]
-        if not text.strip():raise ValueError(f"Headline {n+1}: save the {'Telugu translation' if lang=='te' else 'headline text'} first.")
-        link=next((l["url"] for l in item.get("links",[]) if _source_url_ok(l.get("url",""))),"")
-        points = ((item.get("te") or {}) if lang == "te" else item).get("summary", [])
-        head_key, head_size, color = styles["head"]
-        summary = "\n".join(f"• {point}" for point in points)
-        row_y, row_height = row_top + 10, row_span - 20
-        # Use a descending size ladder so a long word cannot force a large jump in size.
-        for step in range(round((preferred_scale - .4) / .06) + 1):
-            scale = max(.4, preferred_scale - step * .06)
-            try:
-                fit(f"Headline {n+1}", text, (layout["x"], row_y, layout["w"], row_height),
-                    (head_key, head_size * scale, color), link=link, center=not points,
-                    telugu=lang == "te", line_height=ONE_SLIDER_LINE_HEIGHTS[edit["topic"]] * scale)
-                if points:
-                    offset = entries[-1]["h"] + 1
-                    try:
-                        fit(f"Summary {n+1}", summary,
-                            (layout["x"], row_y + offset, layout["w"], row_height - offset),
-                            (head_key, head_size * .72 * scale, color), telugu=lang == "te")
-                    except ValueError:
-                        entries.pop()
-                        raise
-                if points:
-                    headline, details = entries[-2:]
-                    offset = max(0, (row_height - (details["y"] + details["h"] - row_y)) / 2)
-                    headline["y"] += offset
-                    details["y"] += offset
-                break
-            except ValueError:
-                continue
+    def fit_stories(scale):
+        for n,item in enumerate(items):
+            row_top = panel_top + n * row_span
+            text=(item.get("te") or {}).get("text","") if lang=="te" else item["text"]
+            if not text.strip():raise ValueError(f"Headline {n+1}: save the {'Telugu translation' if lang=='te' else 'headline text'} first.")
+            link=next((l["url"] for l in item.get("links",[]) if _source_url_ok(l.get("url",""))),"")
+            points = ((item.get("te") or {}) if lang == "te" else item).get("summary", [])
+            head_key, head_size, color = styles["head"]
+            summary = "\n".join(f"• {point}" for point in points)
+            row_y, row_height = row_top + 10, row_span - 20
+            fit(f"Headline {n+1}", text, (layout["x"], row_y, layout["w"], row_height),
+                (head_key, head_size * scale, color), link=link, center=not points,
+                telugu=lang == "te", line_height=ONE_SLIDER_LINE_HEIGHTS[edit["topic"]] * scale)
+            if points:
+                offset = entries[-1]["h"] + 3
+                fit(f"Summary {n+1}", summary,
+                        (layout["x"], row_y + offset, layout["w"], row_height - offset),
+                        (head_key, head_size * .72 * scale, color), telugu=lang == "te")
+            if points:
+                headline, details = entries[-2:]
+                offset = max(0, (row_height - (details["y"] + details["h"] - row_y)) / 2)
+                headline["y"] += offset
+                details["y"] += offset
+            fit(f"Number {n+1}",str(n+1),(layout["nx"],row_top + row_span / 2 - 21,40,42),styles["number"],align="center",center=True)
+
+    first_story_entry = len(entries)
+    # Use one size for all headlines and one for all summaries on the slide.
+    for step in range(round((preferred_scale - .4) / .06) + 1):
+        scale = max(.4, preferred_scale - step * .06)
+        try:
+            fit_stories(scale)
+        except ValueError as exc:
+            del entries[first_story_entry:]
+            last_error = exc
         else:
-            raise ValueError(f"Story {n+1} exceeds the available slide space at the minimum text size.")
-        fit(f"Number {n+1}",str(n+1),(layout["nx"],row_top + row_span / 2 - 21,40,42),styles["number"],align="center",center=True)
+            break
+    else:
+        raise ValueError(f"Story content exceeds the available slide space at the minimum text size. {last_error}")
     names=list(dict.fromkeys(l["name"] for item in items for l in item.get("links",[]) if l.get("name")))
     if names:
         prefix="మూలాలు: " if lang=="te" else "Sources: "
