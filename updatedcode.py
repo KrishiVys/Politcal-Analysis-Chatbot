@@ -8080,7 +8080,10 @@ def _one_story_panel(topic: str, count: int):
     layout = ONE_SLIDER_TEMPLATE_LAYOUTS[topic]
     top = layout["ys"][0] - 15
     bottom = min(layout["source"][1] - 7, layout["ys"][-1] + layout["row_h"] + 10)
-    return _ONE_STORY_PANEL_LEFT[topic], top, bottom, (bottom - top) / max(1, count)
+    panel_height = bottom - top
+    # Give short editions a little more room without stretching rows to fill the page.
+    row_height = min(panel_height / max(1, count), panel_height / 4)
+    return _ONE_STORY_PANEL_LEFT[topic], top, bottom, row_height
 
 
 def _one_slider_background(edit):
@@ -8143,7 +8146,7 @@ def _one_template_plan(edit: dict,lang="en") -> list:
     items=[item for item in edit["items"] if item.get("include")]
     if len(items)>ONE_SLIDER_MAX:raise ValueError(f"Choose up to {ONE_SLIDER_MAX} headlines for one slide.")
     _, panel_top, _, row_span = _one_story_panel(edit["topic"], len(items))
-    preferred_scale = {1: 2.5, 2: 1.8, 3: 1.4, 4: 1.12}.get(len(items), 1)
+    preferred_scale = 1.12 if len(items) <= 4 else 1
     def fit_stories(scale):
         for n,item in enumerate(items):
             row_top = panel_top + n * row_span
