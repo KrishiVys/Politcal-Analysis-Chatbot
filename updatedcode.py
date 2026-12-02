@@ -6791,7 +6791,14 @@ ONE_SLIDER_TOPICS = {
 }
 ONE_SLIDER_TOPICS["brief"] = {
     "label": "In Brief", "chip": "IN BRIEF", "te_chip": "సంక్షిప్తంగా", "political": False, "state": None,
-    "queries": ["India news", "Telangana news", "Andhra Pradesh news", "India world affairs", "India business technology", "India sports entertainment"],
+    "queries": [
+        "India top news", "India Parliament Supreme Court policy", "Telangana Hyderabad news",
+        "Andhra Pradesh news", "India world affairs", "India markets economy", "India technology science",
+        "India sports results", "Indian cinema entertainment", "India health education weather",
+        "India top news site:thehindu.com", "India top news site:hindustantimes.com",
+        "India top news site:timesofindia.indiatimes.com", "India top news site:newindianexpress.com",
+        "India top news site:indianexpress.com", "India top news site:deccanchronicle.com",
+    ],
 }
 ONE_SLIDER_MAX = 6
 ONE_SLIDER_CANDIDATE_LIMIT = 10
@@ -6916,6 +6923,13 @@ _ONE_SLIDER_FEEDS = {
         ("NDTV — Latest", "https://feeds.feedburner.com/ndtvnews-latest"),
     ),
 }
+
+
+# Reuse the dedicated desks' publisher feeds for the cross-category roundup.
+_ONE_SLIDER_FEEDS["brief"] = tuple(dict.fromkeys(
+    feed for topic in ("brief", "national", "ap", "telangana", "hyderabad", "biztech", "sports")
+    for feed in _ONE_SLIDER_FEEDS[topic]
+))
 
 
 def _one_publisher_articles(label, url):
@@ -7191,6 +7205,30 @@ def _one_category_matches(topic: str, article: dict) -> bool:
     return section in _ONE_CATEGORY_SECTIONS[topic] or bool(_ONE_CATEGORY_TERMS[topic].search(headline))
 
 
+def _one_brief_desk(headline: str) -> str:
+    if _ONE_FEDERAL_HEADLINE.search(headline):
+        return "national"
+    for topic in ("sports", "biztech"):
+        if _ONE_CATEGORY_TERMS[topic].search(headline):
+            return topic
+    if _ONE_AP_HEADLINE.search(headline) or re.search(r"\b(?:telangana|hyderabad|ghmc)\b", headline, re.I):
+        return "regional"
+    if re.search(r"\b(?:health|schools?|floods?|weather|hospitals?|education)\b", headline, re.I):
+        return "public services"
+    return "general"
+
+
+def _one_brief_balanced_order(ranked: list[dict]) -> list[dict]:
+    """Keep the strongest story first and spread the early choices across desks."""
+    preferred, remaining = [], []
+    counts = Counter()
+    for story in ranked:
+        desk = _one_brief_desk(story["headline"])
+        (preferred if counts[desk] < 3 else remaining).append(story)
+        counts[desk] += 1
+    return preferred + remaining
+
+
 def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MODEL, *, edition: str = "daily") -> dict:
     """Retrieved, source-linked news candidates; the editor selects the final slide."""
     from concurrent.futures import ThreadPoolExecutor
@@ -7286,6 +7324,8 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
         story["last_seen"].timestamp() if story.get("last_seen") else 0,
         len(story["outlets"]),
     ), reverse=True)
+    if topic == "brief":
+        ranked = _one_brief_balanced_order(ranked)
     top = ranked[:ONE_SLIDER_CANDIDATE_LIMIT + 6]
     for i, story in enumerate(top, 1):
         story["cid"] = f"H{i}"
@@ -7380,6 +7420,10 @@ def _one_rewrite_problem(item, text, edit):
     if not isinstance(text,str) or not text.strip():return "No usable headline returned."
     if edit.get("editorial_rules") and (problem := _one_editorial_headline_problem(item, text)):
         return problem
+    if edit.get("topic") == "brief" and re.search(
+        r"\b(?:live updates?|what you need to know|all you need to know|explained)\b", text, re.I
+    ):
+        return "Lead with the development itself and remove generic publisher labels."
     if one_slider_has_original_wording(item, text):return "Rewrite the wording; this matches a publisher headline."
     if text.endswith('?'):return "Question-style headline needs rewriting."
     if _numbers(text)!=_numbers(source):return "A source figure was changed or omitted."
@@ -7419,7 +7463,13 @@ _ONE_HEADLINE_ANGLES = {
     "national": "Lead with the national decision or development and its immediate scope. Name the institution or decision-maker when it clarifies the action.",
     "biztech": "Lead with the market move, deal, product, or technology milestone. Use a precise number when the source supplies one.",
     "sports": "For sport, lead with the result, turning point, or milestone. For entertainment, lead with the release, award, or confirmed development.",
-    "brief": "Lead with the single clearest update. Use a direct verb and the most useful detail for a quick read.",
+    "brief": (
+        "Write a quick-read headline readers can understand at a glance. Lead with the result, decision, "
+        "or next step. Prefer 5–9 words if the facts fit, with a strong verb and one concrete detail. "
+        "Use different openings across the batch. Drop publisher packaging such as LIVE updates or Explained. "
+        "Style examples only: 'Panel Rejects 100-Metre Rule for Aravalli Hills' and "
+        "'Rajya Sabha Sets 16 Hours for Delimitation Debate'. Do not reuse details from these examples."
+    ),
 }
 
 
