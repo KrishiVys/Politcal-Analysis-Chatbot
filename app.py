@@ -1110,19 +1110,6 @@ def render_one_slider(msg: dict, kp: str) -> None:
             (item.get("te") or {}).pop("summary", None)
             state.pop(f"{kp}_one_te_summary_{item['id']}", None)
 
-    def _rewrite_source_copies_on_save():
-        if client is None:
-            return
-        state = st.session_state
-        selected_items = [item for item in edit["items"]
-                          if state.get(f"{kp}_one_inc_{item['id']}", item["include"])]
-        if 1 <= len(selected_items) <= uc.ONE_SLIDER_MAX and any(
-            item.get("needs_original_headline") and uc.one_slider_has_original_wording(
-                item, state.get(f"{kp}_one_txt_{item['id']}", item["text"])
-            ) for item in selected_items
-        ):
-            _save_and_rewrite(source_copies_only=True)
-
     def _save_and_rewrite(source_copies_only=False):
         ss = st.session_state
         previous_signature = uc.one_slider_signature(edit)
@@ -1160,7 +1147,35 @@ def render_one_slider(msg: dict, kp: str) -> None:
             ss[f"{kp}_one_te_checked"] = False
         ss[f"{kp}_one_te_approver"] = edit["approver"]
 
+    def _save_story_edits():
+        ss = st.session_state
+        previous_signature = uc.one_slider_signature(edit)
+        edit["title"] = ss.get(f"{kp}_one_title", edit["title"]).strip() or edit["title"]
+        for it in edit["items"]:
+            it["include"] = bool(ss.get(f"{kp}_one_inc_{it['id']}", it["include"]))
+            new = ss.get(f"{kp}_one_txt_{it['id']}", it["text"]).strip()
+            if new != it["text"]:
+                it["te"] = {}                     # an edited headline needs translating again
+                ss.pop(f"{kp}_one_te_{it['id']}", None)
+                ss.pop(f"{kp}_one_te_summary_{it['id']}", None)
+            it["text"] = new
+            _save_summary(it, ss)
+        if previous_signature != uc.one_slider_signature(edit):
+            edit["checked"] = False
+            ss[f"{kp}_one_checked"] = False
+            for suffix in ("caption_en", "caption_te", "linknest_pending", "linknest_status"):
+                ss.pop(f"{kp}_{suffix}", None)
+        for k in (f"{kp}_one_en", f"{kp}_one_te", f"{kp}_one_png_en", f"{kp}_one_png_te",
+                  f"{kp}_one_editable_en", f"{kp}_one_editable_te"):
+            ss.pop(k, None)
+        ss[f"{kp}_one_te_checked"] = bool(edit.get("checked"))
+        ss[f"{kp}_one_te_approver"] = edit.get("approver", "")
+        ss.pop(f"{kp}_one_rewrite_report", None)
+        ss.pop(f"{kp}_one_rewrite_error", None)
+        ss[f"{kp}_story_edits_saved"] = True
+
     with st.form(f"{kp}_one_form"):
+        st.caption("Save keeps your wording. Use Save & rewrite for posting to request a new draft.")
         if edit.get("editorial_rules"):
             st.caption("Suggested format: up to 10 headline words and two short summary lines. You can use, edit or leave out the suggested points.")
         else:
@@ -1191,35 +1206,13 @@ def render_one_slider(msg: dict, kp: str) -> None:
                            + (f" · outlet headline: “{it['original']}”" if it["original"] != it["text"] else ""))
                 if it.get("rewrite_status"):
                     st.caption(it["rewrite_status"])
-        saved = st.form_submit_button("💾 Save", on_click=_rewrite_source_copies_on_save)
+        st.form_submit_button("💾 Save", on_click=_save_story_edits)
         st.form_submit_button("✍️ Save & rewrite for posting", key=f"{kp}_one_rewrite",
                               on_click=_save_and_rewrite, disabled=client is None)
         if client is None:
             st.caption("AI rewriting needs your Sarvam connection. You can still edit and save headlines manually.")
-    if saved:
-        ss = st.session_state
-        previous_signature = uc.one_slider_signature(edit)
-        edit["title"] = ss.get(f"{kp}_one_title", edit["title"]).strip() or edit["title"]
-        for it in edit["items"]:
-            it["include"] = bool(ss.get(f"{kp}_one_inc_{it['id']}", it["include"]))
-            new = ss.get(f"{kp}_one_txt_{it['id']}", it["text"]).strip()
-            if new != it["text"]:
-                it["te"] = {}                     # an edited headline needs translating again
-                ss.pop(f"{kp}_one_te_{it['id']}", None)
-                ss.pop(f"{kp}_one_te_summary_{it['id']}", None)
-            it["text"] = new
-            _save_summary(it, ss)
-        if previous_signature != uc.one_slider_signature(edit):
-            edit["checked"] = False
-            ss[f"{kp}_one_checked"] = False
-            for suffix in ("caption_en", "caption_te", "linknest_pending", "linknest_status"):
-                ss.pop(f"{kp}_{suffix}", None)
-        for k in (f"{kp}_one_en", f"{kp}_one_te", f"{kp}_one_png_en", f"{kp}_one_png_te"):
-            ss.pop(k, None)
-        ss[f"{kp}_one_te_checked"] = bool(edit.get("checked"))
-        ss[f"{kp}_one_te_approver"] = edit.get("approver", "")
-        st.toast("Slide selection saved.")
-        st.rerun()
+    if st.session_state.pop(f"{kp}_story_edits_saved", False):
+        st.success("Headline, summary, and selection edits saved. Review them under Saved slide contents.")
     if st.session_state.get(f"{kp}_one_rewrite_error"):
         st.warning(st.session_state[f"{kp}_one_rewrite_error"])
     if st.session_state.get(f"{kp}_one_rewrite_report"):
@@ -1344,6 +1337,13 @@ def render_one_slider(msg: dict, kp: str) -> None:
             st.text(f"{number}. {item['text']}")
             for point in item.get("summary", []):
                 st.text(f"• {point}")
+            word_count = len(item["text"].split())
+            links = [link for link in item.get("links", []) if uc._source_url_ok(link.get("url", ""))]
+            st.caption(f"{word_count} headline words · {len(item.get('summary', []))} summary points · {len(links)} article links")
+            if word_count > 10:
+                st.caption("Suggested for Instagram: 10 words or fewer.")
+            if not links:
+                st.warning("This story has no usable article link. Check the source before approving.")
 
     st.markdown("**Source review**")
     st.caption("Save any story edits above, then confirm the sources here.")
@@ -1385,7 +1385,17 @@ def render_one_slider(msg: dict, kp: str) -> None:
             st.session_state[f"{kp}_one_editable_en"] = uc.build_one_slider_editable_pptx(edit, "en")
         except Exception as e:
             st.error(f"Couldn't build the slide: {e}")
-    if f"{kp}_one_en" in st.session_state:
+    reviewed_en = False
+    if f"{kp}_one_png_en" in st.session_state and f"{kp}_one_en" in st.session_state:
+        import hashlib
+
+        preview = st.session_state[f"{kp}_one_png_en"]
+        preview_id = hashlib.sha256(preview).hexdigest()[:16]
+        st.image(preview, caption="English slide preview", width=420)
+        reviewed_en = st.checkbox("I reviewed the English slide layout",
+                                      key=f"{kp}_review_en_{preview_id}")
+        st.caption("The PNG and fixed-format PowerPoint match this preview. Editable PowerPoint spacing can vary with the installed fonts.")
+    if reviewed_en and f"{kp}_one_en" in st.session_state:
         st.download_button("⬇️ Download posting PowerPoint (fixed format)", st.session_state[f"{kp}_one_en"],
                            file_name=f"CamPen_{edit['topic']}_headlines_{edit['day']}{edition_suffix}_EN.pptx", key=f"{kp}_one_dl_en",
                            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
@@ -1393,8 +1403,7 @@ def render_one_slider(msg: dict, kp: str) -> None:
             st.download_button("⬇️ Editable PowerPoint (install the bundled fonts)", st.session_state[f"{kp}_one_editable_en"],
                                file_name=f"CamPen_{edit['topic']}_{edit['day']}{edition_suffix}_EDITABLE_EN.pptx", key=f"{kp}_one_editable_dl_en",
                                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
-    if f"{kp}_one_png_en" in st.session_state and f"{kp}_one_en" in st.session_state:
-        st.image(st.session_state[f"{kp}_one_png_en"], width=420)
+    if reviewed_en and f"{kp}_one_png_en" in st.session_state and f"{kp}_one_en" in st.session_state:
         st.download_button("⬇️ Download Instagram image (PNG)", st.session_state[f"{kp}_one_png_en"],
                            file_name=f"CamPen_{edit['topic']}_{edit['day']}{edition_suffix}_EN.png", mime="image/png", key=f"{kp}_one_png_dl_en")
     st.markdown("**Telugu slide**")
@@ -1462,7 +1471,17 @@ def render_one_slider(msg: dict, kp: str) -> None:
                 st.info(str(image_error))
         except Exception as e:
             st.error(f"Couldn't build the Telugu slide: {e}")
-    if f"{kp}_one_te" in st.session_state:
+    reviewed_te = False
+    if f"{kp}_one_png_te" in st.session_state and f"{kp}_one_te" in st.session_state:
+        import hashlib
+
+        preview = st.session_state[f"{kp}_one_png_te"]
+        preview_id = hashlib.sha256(preview).hexdigest()[:16]
+        st.image(preview, caption="Telugu slide preview", width=420)
+        reviewed_te = st.checkbox("I reviewed the Telugu slide layout",
+                                      key=f"{kp}_review_te_{preview_id}")
+        st.caption("The PNG and fixed-format PowerPoint match this preview. Editable PowerPoint spacing can vary with the installed fonts.")
+    if reviewed_te and f"{kp}_one_te" in st.session_state:
         st.download_button("⬇️ Download Telugu posting PowerPoint (fixed format)", st.session_state[f"{kp}_one_te"],
                            file_name=f"CamPen_{edit['topic']}_headlines_{edit['day']}{edition_suffix}_TE.pptx", key=f"{kp}_one_dl_te",
                            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
@@ -1470,8 +1489,7 @@ def render_one_slider(msg: dict, kp: str) -> None:
             st.download_button("⬇️ Editable Telugu PowerPoint (install the bundled fonts)", st.session_state[f"{kp}_one_editable_te"],
                                file_name=f"CamPen_{edit['topic']}_{edit['day']}{edition_suffix}_EDITABLE_TE.pptx", key=f"{kp}_one_editable_dl_te",
                                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation")
-    if f"{kp}_one_png_te" in st.session_state and f"{kp}_one_te" in st.session_state:
-        st.image(st.session_state[f"{kp}_one_png_te"], width=420)
+    if reviewed_te and f"{kp}_one_png_te" in st.session_state and f"{kp}_one_te" in st.session_state:
         st.download_button("⬇️ Download Telugu Instagram image (PNG)", st.session_state[f"{kp}_one_png_te"],
                            file_name=f"CamPen_{edit['topic']}_{edit['day']}{edition_suffix}_TE.png", mime="image/png", key=f"{kp}_one_png_dl_te")
     if queue_status in st.session_state:
