@@ -7274,9 +7274,15 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
         r"\b(?:parliament|union cabinet|supreme court|election|budget|public health|"
         r"cyclone|flood|evacuat\w*|interest rates|national team|world cup|policy)\b", re.I
     )
+    low_value = re.compile(
+        r"\b(?:throwback|unseen photos|net worth|how to watch|where to watch|live streaming|"
+        r"stock picks|do you own|horoscope|viral video|what you need to know)\b", re.I
+    )
     ranked.sort(key=lambda story: (
+        not low_value.search(story["headline"]),
         story["n_established"] > 0,
         bool(impact.search(story["headline"])),
+        fact_importance(story["headline"]),
         story["last_seen"].timestamp() if story.get("last_seen") else 0,
         len(story["outlets"]),
     ), reverse=True)
@@ -7325,6 +7331,9 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
             "fetched_at": f"{utc_now() + IST_OFFSET:%d %b %Y, %H:%M} IST",
             "coverage_window": f"{start + IST_OFFSET:%d %b %Y, %H:%M} to {end + IST_OFFSET:%d %b %Y, %H:%M} IST (end exclusive)"}
 
+    if client is not None and items:
+        report = rewrite_one_slider_headlines(edit, client, model, shortlist=True)
+        status["Headline suggestions"] = f"{report['rewritten']} of {len(items)} candidates have checked headline suggestions."
     status["Selection"] = "Choose the stories you want to include."
     return edit
 
@@ -7403,11 +7412,23 @@ def _one_rewrite_problem(item, text, edit):
     return ""
 
 
-def rewrite_one_slider_headlines(edit: dict,client,model: str = DEFAULT_MODEL, *, source_copies_only=False) -> dict:
+_ONE_HEADLINE_ANGLES = {
+    "hyderabad": "Lead with the neighbourhood, landmark, or city service and the change residents can see.",
+    "ap": "Lead with the Andhra Pradesh decision, project, or district affected. Prefer the concrete action over ceremonial wording.",
+    "telangana": "Lead with the Telangana development or local impact. Name the district, public service, or policy when central to the story.",
+    "national": "Lead with the national decision or development and its immediate scope. Name the institution or decision-maker when it clarifies the action.",
+    "biztech": "Lead with the market move, deal, product, or technology milestone. Use a precise number when the source supplies one.",
+    "sports": "For sport, lead with the result, turning point, or milestone. For entertainment, lead with the release, award, or confirmed development.",
+    "brief": "Lead with the single clearest update. Use a direct verb and the most useful detail for a quick read.",
+}
+
+
+def rewrite_one_slider_headlines(edit: dict,client,model: str = DEFAULT_MODEL, *, source_copies_only=False, shortlist=False) -> dict:
     """Polish the editor's selected stories, without selecting news or resizing fonts."""
-    selected=[item for item in edit["items"] if item.get("include")]
+    selected = list(edit["items"]) if shortlist else [item for item in edit["items"] if item.get("include")]
     if not selected:raise ValueError("Select at least one headline to rewrite.")
-    if len(selected)>ONE_SLIDER_MAX:raise ValueError(f"Choose up to {ONE_SLIDER_MAX} headlines before rewriting.")
+    if not shortlist and len(selected)>ONE_SLIDER_MAX:
+        raise ValueError(f"Choose up to {ONE_SLIDER_MAX} headlines before rewriting.")
     if source_copies_only:
         selected = [item for item in selected if item.get("needs_original_headline")
                     and one_slider_has_original_wording(item, item["text"])]
@@ -7426,6 +7447,15 @@ def rewrite_one_slider_headlines(edit: dict,client,model: str = DEFAULT_MODEL, *
     if edit.get("editorial_rules"):
         system += (" Maximum 10 words, aim for 60 characters. Use active present-tense wording with the main actor and action first. "
                    "Use at most one punctuation mark and avoid loaded words such as slams or bombshell.")
+    angle = _ONE_HEADLINE_ANGLES.get(edit["topic"])
+    if angle:
+        system += (
+            " Editorial angle for this category: " + angle
+            + " Treat this as an ordering preference. If the source lacks that detail, lead with the strongest supported fact."
+            " In a batch, vary the openings naturally where the stories allow it."
+        )
+    if shortlist:
+        system += " Draft Instagram shortlist options for the supplied stories. Open with the strongest concrete detail and keep the wording easy to scan."
     pending=list(selected);accepted={};issues={}
     for attempt in range(2):
         payload={"topic":edit["label"],"day":edit["day"],"selected_stories":[{
@@ -7459,7 +7489,7 @@ def rewrite_one_slider_headlines(edit: dict,client,model: str = DEFAULT_MODEL, *
             item["rewrite_status"]="Rewritten for posting — check against the source."
         else:
             item["rewrite_status"]="Previous wording retained: "+issues.get(item["id"],"Rewrite unavailable.")
-    if changed:
+    if changed and not shortlist:
         edit["checked"]=False
         previous=edit.get("caption") or {}
         if previous:edit["previous_caption"]=previous
