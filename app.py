@@ -1094,12 +1094,11 @@ def render_one_slider(msg: dict, kp: str) -> None:
                 st.markdown(f"- **{k}:** {v}")
         return
     selected = sum(bool(item.get("include")) for item in edit["items"])
-    st.caption(f"{len(edit['items'])} retrieved news candidates · {selected} selected · choose up to {uc.ONE_SLIDER_MAX} for the slide.")
-    if edit.get("editorial_rules"):
-        st.caption(f"The app can select up to {uc.ONE_SLIDER_MAX} ranked stories when Sarvam is connected. Review the selection and source links before approval.")
-    st.caption("A maximum of 10 distinct news stories is offered for each one-slider request.")
-    st.caption("Tick the stories you want on the slide. Save drafts fresh wording for selected publisher headlines when Sarvam is connected. "
-               "Compare the rewrites with the source, review and approve, then translate to Telugu if needed.")
+    st.progress(min(selected / uc.ONE_SLIDER_MAX, 1.0),
+                text=f"{selected} of {uc.ONE_SLIDER_MAX} slide slots used · {len(edit['items'])} stories available")
+    if selected > uc.ONE_SLIDER_MAX:
+        st.warning(f"Remove {selected - uc.ONE_SLIDER_MAX} selected stories to fit the slide.")
+    st.caption("Select stories and save your draft. Then confirm the sources to enable export.")
     if edit.get("fetched_at"):
         st.caption("News fetched: " + edit["fetched_at"])
     posting_height=round(uc.ONE_SLIDER_TEMPLATE_LAYOUTS[edit["topic"]]["height"]*1080/810)
@@ -1155,6 +1154,8 @@ def render_one_slider(msg: dict, kp: str) -> None:
             ss.pop(key, None)
         if previous_signature != uc.one_slider_signature(edit):
             edit["checked"] = False
+            for suffix in ("linknest_pending", "linknest_status"):
+                ss.pop(f"{kp}_{suffix}", None)
             ss[f"{kp}_one_checked"] = False
             ss[f"{kp}_one_te_checked"] = False
         ss[f"{kp}_one_te_approver"] = edit["approver"]
@@ -1169,23 +1170,27 @@ def render_one_slider(msg: dict, kp: str) -> None:
         else:
             st.text_input("Slide title", edit["title"], key=f"{kp}_one_title")
         for it in edit["items"]:
-            c1, c2 = st.columns([1, 11])
-            c1.checkbox("Use", it["include"], key=f"{kp}_one_inc_{it['id']}")
-            c2.text_input(f"Headline {it['id']}", it["text"], key=f"{kp}_one_txt_{it['id']}",
-                          label_visibility="collapsed")
-            c2.text_area(f"Summary points for {it['id']}", "\n".join(it.get("summary", [])),
-                         key=f"{kp}_one_summary_{it['id']}", placeholder="Enter one source-checked point per line")
-            if it.get("summary_source"):
-                c2.caption(f"Draft points from {it['summary_source']}.")
-            if len(it.get("summary", [])) < 2:
-                c2.caption("The source provided limited detail. You can add points from the linked article if useful.")
+            headline = " ".join(it["text"].split()) or "Untitled story"
+            if len(headline) > 105:
+                headline = headline[:104].rstrip() + "…"
+            label = f"{'✅ ' if it['include'] else ''}{it['id']} · {headline}"
+            with st.expander(label, expanded=it["include"]):
+                st.checkbox("Include on slide", it["include"], key=f"{kp}_one_inc_{it['id']}")
+                st.text_input(f"Headline {it['id']}", it["text"], key=f"{kp}_one_txt_{it['id']}",
+                              label_visibility="collapsed")
+                st.text_area(f"Summary points for {it['id']}", "\n".join(it.get("summary", [])),
+                             key=f"{kp}_one_summary_{it['id']}", placeholder="Enter one source-checked point per line")
+                if it.get("summary_source"):
+                    st.caption(f"Draft points from {it['summary_source']}.")
+                if len(it.get("summary", [])) < 2:
+                    st.caption("The source provided limited detail. You can add points from the linked article if useful.")
 
-            if it.get("published"):
-                c2.caption("Published: " + it["published"])
-            c2.caption(f"{it['verification']} · " + " · ".join(f"[{l['name']}]({l['url']})" for l in it["links"][:4])
-                       + (f" · outlet headline: “{it['original']}”" if it["original"] != it["text"] else ""))
-            if it.get("rewrite_status"):
-                c2.caption(it["rewrite_status"])
+                if it.get("published"):
+                    st.caption("Published: " + it["published"])
+                st.caption(f"{it['verification']} · " + " · ".join(f"[{l['name']}]({l['url']})" for l in it["links"][:4])
+                           + (f" · outlet headline: “{it['original']}”" if it["original"] != it["text"] else ""))
+                if it.get("rewrite_status"):
+                    st.caption(it["rewrite_status"])
         saved = st.form_submit_button("💾 Save", on_click=_rewrite_source_copies_on_save)
         st.form_submit_button("✍️ Save & rewrite for posting", key=f"{kp}_one_rewrite",
                               on_click=_save_and_rewrite, disabled=client is None)
@@ -1204,14 +1209,17 @@ def render_one_slider(msg: dict, kp: str) -> None:
                 ss.pop(f"{kp}_one_te_summary_{it['id']}", None)
             it["text"] = new
             _save_summary(it, ss)
-        if previous_signature != uc.one_slider_signature(edit) and edit.get("checked"):
+        if previous_signature != uc.one_slider_signature(edit):
             edit["checked"] = False
             ss[f"{kp}_one_checked"] = False
+            for suffix in ("caption_en", "caption_te", "linknest_pending", "linknest_status"):
+                ss.pop(f"{kp}_{suffix}", None)
         for k in (f"{kp}_one_en", f"{kp}_one_te", f"{kp}_one_png_en", f"{kp}_one_png_te"):
             ss.pop(k, None)
         ss[f"{kp}_one_te_checked"] = bool(edit.get("checked"))
         ss[f"{kp}_one_te_approver"] = edit.get("approver", "")
-        st.success("Saved.")
+        st.toast("Slide selection saved.")
+        st.rerun()
     if st.session_state.get(f"{kp}_one_rewrite_error"):
         st.warning(st.session_state[f"{kp}_one_rewrite_error"])
     if st.session_state.get(f"{kp}_one_rewrite_report"):
@@ -1327,6 +1335,15 @@ def render_one_slider(msg: dict, kp: str) -> None:
             st.image(qr, width=180)
             st.download_button("Download universal source QR (.png)", qr, mime="image/png",
                                file_name="CamPen_All_Categories_Source_QR.png", key=f"{kp}_one_linknest_qr")
+
+    with st.expander("Saved slide contents", expanded=False):
+        chosen = [item for item in edit["items"] if item.get("include")]
+        if not chosen:
+            st.caption("Save at least one selected story to preview the slide contents.")
+        for number, item in enumerate(chosen, 1):
+            st.text(f"{number}. {item['text']}")
+            for point in item.get("summary", []):
+                st.text(f"• {point}")
 
     st.markdown("**Source review**")
     st.caption("Save any story edits above, then confirm the sources here.")
