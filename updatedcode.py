@@ -7036,7 +7036,7 @@ def _draft_one_slider_summaries(items: list[dict], window=None) -> None:
     """Populate drafts within one shared deadline, including when a publisher is slow."""
     from concurrent.futures import ThreadPoolExecutor, wait
 
-    with_pool = ThreadPoolExecutor(max_workers=ONE_SLIDER_CANDIDATE_LIMIT)
+    with_pool = ThreadPoolExecutor(max_workers=ONE_SLIDER_CANDIDATE_LIMIT + 6)
     futures = {with_pool.submit(_draft_one_story_summary, item, window): item for item in items}
     try:
         done, _ = wait(futures, timeout=16)
@@ -7132,6 +7132,65 @@ def _one_stale_naidu_birthday(headline: str, start: datetime, end: datetime) -> 
     return not any((day.month, day.day) == (4, 20) for day in dates)
 
 
+_ONE_CATEGORY_TERMS = {
+    "sports": re.compile(r"\b(?:" + "|".join([r"cricket|football|hockey|kabaddi|badminton|tennis|chess|athletics",
+                   r"ipl|bcci|olympics?|fifa|icc|world cup|wimbledon|grand prix",
+                   r"cinema|bollywood|tollywood|hollywood|films?|movies?|actors?|actress|ott|box office"]) + r")\b", re.I),
+    "biztech": re.compile(r"\b(?:" + "|".join([r"sensex|nifty|rbi|sebi|gdp|inflation|rupee|economy|economic growth",
+                    r"stock markets?|earnings|revenue|ipos?|shares|trade deal|investments?|startups?|gold rates?|gold prices?",
+                    r"technology|artificial intelligence|ai|semiconductors?|chips?|telecom|isro|software|cybersecurity"]) + r")\b", re.I),
+    "national": re.compile(r"\b(?:" + "|".join([r"parliament|lok sabha|rajya sabha|union cabinet|union minister|central government",
+                     r"prime minister|pm modi|supreme court|election commission|nationwide",
+                     r"india|indian government|centre|central cabinet|national"]) + r")\b", re.I),
+}
+_ONE_CATEGORY_SECTIONS = {
+    "sports": {"sport", "sports", "cricket", "entertainment"},
+    "biztech": {"business", "tech", "technology"},
+}
+_ONE_SUBNATIONAL_HEADLINE = re.compile(
+    r"\b(?:state cabinet|state government|district collector|municipal corporation|state assembly|"
+    r"chief minister|andhra pradesh cm|telangana cm|hyderabad|ghmc|commissioner|municipal|village council|high court|hc)\b", re.I
+)
+_ONE_FEDERAL_HEADLINE = re.compile(
+    r"\b(?:union (?:cabinet|minister)|central government|centre|parliament|lok sabha|rajya sabha|"
+    r"supreme court|election commission|nationwide|prime minister|pm modi)\b", re.I
+)
+
+
+_ONE_AP_HEADLINE = re.compile(
+    r"\b(?:andhra pradesh|ap (?:high court|government|cabinet|assembly|police)|"
+    r"amaravati|vijayawada|visakhapatnam|tirupati|polavaram|kotia|"
+    r"chandrababu|nara lokesh|lokesh|jagan mohan reddy|pawan kalyan)\b", re.I
+)
+
+
+def _one_category_matches(topic: str, article: dict) -> bool:
+    if topic == "ap":
+        headline = article["headline"]
+        if re.search(r"\b(?:ticket prices?|box office)\b", headline, re.I):
+            return False
+        return bool(_ONE_AP_HEADLINE.search(headline) or re.search(
+            r"\bnaidu\b", headline, re.I
+        ) or (article.get("publisher_section") == "andhra pradesh" and
+              re.search(r"\b(?:district|collector|municipal|state cabinet|state government)\b", headline, re.I)))
+    if topic not in _ONE_CATEGORY_TERMS:
+        return True
+    headline = article["headline"]
+    section = article.get("publisher_section")
+    if topic == "national":
+        if _ONE_FEDERAL_HEADLINE.search(headline):
+            return True
+        if _ONE_SUBNATIONAL_HEADLINE.search(headline) or any(
+            terms.search(headline) for key, terms in _ONE_CATEGORY_TERMS.items() if key != "national"
+        ):
+            return False
+        national_scope = bool(_ONE_CATEGORY_TERMS[topic].search(headline))
+        if re.search(r"\b(?:study|researchers)\b", headline, re.I):
+            return national_scope
+        return national_scope or section in {"india", "national"}
+    return section in _ONE_CATEGORY_SECTIONS[topic] or bool(_ONE_CATEGORY_TERMS[topic].search(headline))
+
+
 def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MODEL, *, edition: str = "daily") -> dict:
     """Retrieved, source-linked news candidates; the editor selects the final slide."""
     from concurrent.futures import ThreadPoolExecutor
@@ -7191,6 +7250,8 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
             dropped["not about political personalities or policy"] += 1
         elif topic == "hyderabad" and not (a.get("publisher_section") == "hyderabad" or _HYDERABAD_RX.search(h)):
             dropped["not about Hyderabad"] += 1
+        elif not _one_category_matches(topic, a):
+            dropped["outside the selected news category"] += 1
         else:
             keep.append(a)
     stories = build_top_stories({"headlines": keep, "social_news": []}, max_stories=max(1, len(keep)), window_days=1)
@@ -7219,7 +7280,7 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
         story["last_seen"].timestamp() if story.get("last_seen") else 0,
         len(story["outlets"]),
     ), reverse=True)
-    top = ranked[:ONE_SLIDER_CANDIDATE_LIMIT]
+    top = ranked[:ONE_SLIDER_CANDIDATE_LIMIT + 6]
     for i, story in enumerate(top, 1):
         story["cid"] = f"H{i}"
     used_ai = False
@@ -7242,6 +7303,7 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
     before_date_check = len(items)
     items = [item for item in items if item["links"]]
     rejected = before_date_check - len(items)
+    items = items[:ONE_SLIDER_CANDIDATE_LIMIT]
     if rejected:
         dropped["outside the publisher publication window"] += rejected
     _polish_one_slider_summaries(items, client, model, editorial=True)
@@ -7263,29 +7325,7 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
             "fetched_at": f"{utc_now() + IST_OFFSET:%d %b %Y, %H:%M} IST",
             "coverage_window": f"{start + IST_OFFSET:%d %b %Y, %H:%M} to {end + IST_OFFSET:%d %b %Y, %H:%M} IST (end exclusive)"}
 
-    if client is not None:
-        ready = [item for item in items if not _one_editorial_summary_problem(item["summary"])]
-        selected = []
-        for start_index in range(0, len(ready), ONE_SLIDER_MAX):
-            batch = ready[start_index:start_index + ONE_SLIDER_MAX]
-            for item in items:
-                item["include"] = item in batch
-            rewrite_one_slider_headlines(edit, client, model)
-            for item in batch:
-                if _one_editorial_headline_problem(item, item["text"]):
-                    continue
-                selected.append(item)
-                if len(selected) == ONE_SLIDER_MAX:
-                    break
-            if len(selected) == ONE_SLIDER_MAX:
-                break
-        for item in items:
-            item["include"] = item in selected
-        if selected:
-            edit["caption"] = generate_one_slider_caption(edit)
-        else:
-            edit.pop("caption", None)
-    status["Selection"] = f"{sum(item['include'] for item in items)} stories selected in ranked order for editorial review"
+    status["Selection"] = "Choose the stories you want to include."
     return edit
 
 
