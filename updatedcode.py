@@ -8353,8 +8353,16 @@ def _one_checked_plan(edit, lang="en"):
         expected=810/layout["height"]
         if abs(background.width/background.height-expected)>.001:
             raise ValueError("The template image has the wrong proportions. Restore the original topic PNG from one_slider_assets.")
-    plan=_one_template_plan(edit,lang)
+    plan = _one_template_plan(edit, lang)
+    count = sum(bool(item.get("include")) for item in edit["items"])
+    _, panel_top, _, row_height = _one_story_panel(edit["topic"], count)
     for entry in plan:
+        story = re.fullmatch(r"(Headline|Summary|Number) (\d+)", entry["name"])
+        if story:
+            row = int(story[2]) - 1
+            top = panel_top + row * row_height
+            if not 0 <= row < count or entry["y"] < top or entry["y"] + entry["h"] > top + row_height:
+                raise ValueError(f"{entry['name']} exceeds its story row. Review the story copy before exporting.")
         if entry["x"]<0 or entry["y"]<0 or entry["x"]+entry["w"]>810.1 or entry["y"]+entry["h"]>layout["height"]+.1:
             raise ValueError(f"{entry['name']} is outside the template's safe area; export stopped.")
         font=_one_template_font(entry["kind"],entry["size"])
