@@ -6787,7 +6787,12 @@ ONE_SLIDER_TOPICS = {
                 "political": False, "state": None,
                 "queries": ['(Sensex OR Nifty OR RBI OR economy OR inflation OR GDP OR rupee OR earnings) India',
                             '("artificial intelligence" OR technology OR ISRO OR startup OR semiconductor OR telecom) India',
-                            'India stock market', 'India technology', 'India startup funding']},
+                            'India companies mergers acquisitions earnings expansion',
+                            'India manufacturing factories auto energy logistics infrastructure',
+                            'India jobs hiring layoffs labour retail consumer spending',
+                            'India exports imports tariffs trade manufacturing',
+                            'India banking insurance fintech payments',
+                            'India technology startup funding semiconductor investment']},
 }
 ONE_SLIDER_TOPICS["brief"] = {
     "label": "In Brief", "chip": "IN BRIEF", "te_chip": "సంక్షిప్తంగా", "political": False, "state": None,
@@ -7152,7 +7157,9 @@ _ONE_CATEGORY_TERMS = {
                    r"cinema|bollywood|tollywood|hollywood|films?|movies?|actors?|actress|ott|box office"]) + r")\b", re.I),
     "biztech": re.compile(r"\b(?:" + "|".join([r"sensex|nifty|rbi|sebi|gdp|inflation|rupee|economy|economic growth",
                     r"stock markets?|earnings|revenue|ipos?|shares|trade deal|investments?|startups?|gold rates?|gold prices?",
-                    r"technology|artificial intelligence|ai|semiconductors?|chips?|telecom|isro|software|cybersecurity"]) + r")\b", re.I),
+                    r"technology|artificial intelligence|ai|semiconductors?|chips?|telecom|isro|software|cybersecurity",
+                    r"mergers?|acquisitions?|manufacturing|factor(?:y|ies)|exports?|imports?|tariffs?",
+                    r"hiring|layoffs?|retail|consumer spending|logistics|supply chains?|fintech|banking|insurance"]) + r")\b", re.I),
     "national": re.compile(r"\b(?:" + "|".join([r"parliament|lok sabha|rajya sabha|union cabinet|union minister|central government",
                      r"prime minister|pm modi|supreme court|election commission|nationwide",
                      r"india|indian government|centre|central cabinet|national"]) + r")\b", re.I),
@@ -7227,6 +7234,26 @@ def _one_brief_balanced_order(ranked: list[dict]) -> list[dict]:
         (preferred if counts[desk] < 3 else remaining).append(story)
         counts[desk] += 1
     return preferred + remaining
+
+
+_ONE_MARKET_HEADLINE = re.compile(
+    r"\b(?:sensex|nifty|stock markets?|equity markets?|shares?|stocks?|ipos?|"
+    r"gold rates?|gold prices?|rupee)\b", re.I
+)
+
+
+def _one_business_order(stories: list[dict], headline_key: str) -> list[dict]:
+    """Reserve space for broader coverage when enough eligible stories exist."""
+    preferred, overflow = [], []
+    market_count = 0
+    for story in stories:
+        if _ONE_MARKET_HEADLINE.search(story[headline_key]):
+            market_count += 1
+            if market_count > 3:
+                overflow.append(story)
+                continue
+        preferred.append(story)
+    return preferred + overflow
 
 
 def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MODEL, *, edition: str = "daily") -> dict:
@@ -7326,6 +7353,8 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
     ), reverse=True)
     if topic == "brief":
         ranked = _one_brief_balanced_order(ranked)
+    elif topic == "biztech":
+        ranked = _one_business_order(ranked, "headline")
     top = ranked[:ONE_SLIDER_CANDIDATE_LIMIT + 6]
     for i, story in enumerate(top, 1):
         story["cid"] = f"H{i}"
@@ -7349,6 +7378,8 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
     before_date_check = len(items)
     items = [item for item in items if item["links"]]
     rejected = before_date_check - len(items)
+    if topic == "biztech":
+        items = _one_business_order(items, "original")
     items = items[:ONE_SLIDER_CANDIDATE_LIMIT]
     if rejected:
         dropped["outside the publisher publication window"] += rejected
