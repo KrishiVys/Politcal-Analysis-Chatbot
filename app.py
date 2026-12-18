@@ -1184,10 +1184,20 @@ def render_one_slider(msg: dict, kp: str) -> None:
             st.caption(f"Template tagline · {uc.ONE_SLIDER_EDITION_TAGLINES[edition]}")
         else:
             st.text_input("Slide title", edit["title"], key=f"{kp}_one_title")
+        sectors = {}
+        if edit.get("topic") in uc.ONE_SLIDER_TOPICS:
+            sectors = {it["id"]: uc.one_news_beat(edit["topic"], it.get("original") or it["text"])
+                       for it in edit["items"]}
+            labels = list(sectors.values())
+            if labels:
+                st.caption("Coverage · " + " · ".join(
+                    f"{name} ({labels.count(name)})" for name in dict.fromkeys(labels)))
         for it in edit["items"]:
             headline = " ".join(it["text"].split()) or "Untitled story"
             if len(headline) > 105:
                 headline = headline[:104].rstrip() + "…"
+            if sectors:
+                headline = f"{sectors[it['id']]} · {headline}"
             label = f"{'✅ ' if it['include'] else ''}{it['id']} · {headline}"
             with st.expander(label, expanded=it["include"]):
                 st.checkbox("Include on slide", it["include"], key=f"{kp}_one_inc_{it['id']}")
