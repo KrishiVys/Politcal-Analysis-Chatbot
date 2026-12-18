@@ -6751,10 +6751,7 @@ def carousel_sources_html(final: dict, lang: str = "en") -> str:
 # --------------------------------------------------------------------------
 # One-slide headlines: the day's major headlines on a single slide
 # --------------------------------------------------------------------------
-# Six separate topics. Hyderabad, AP and Telangana keep only stories about
-# POLITICAL PERSONALITIES and POLICY (parties, leaders, ministers, cabinet,
-# schemes, bills, GOs, budgets); Sports, National and Business/Tech take the
-# retrieved stories in that area. Source-linked stories are ordered by outlet
+# Seven topics, including regional policy and public services. Rank by outlet
 # coverage, with single-source reports labelled for review. Published headlines
 # are preserved, duplicates grouped, and no candidates are selected by default.
 # The editor chooses up to six, reviews, approves and downloads the slide.
@@ -6805,6 +6802,35 @@ ONE_SLIDER_TOPICS["brief"] = {
         "India top news site:indianexpress.com", "India top news site:deccanchronicle.com",
     ],
 }
+# Separate searches keep high-volume subjects from crowding out smaller beats.
+for _topic, _place in (("ap", "Andhra Pradesh"), ("telangana", "Telangana"), ("hyderabad", "Hyderabad")):
+    ONE_SLIDER_TOPICS[_topic]["queries"].extend(
+        f'"{_place}" ({terms})' for terms in (
+            "hospitals OR health OR schools OR exams",
+            "roads OR buses OR railways OR traffic",
+            "rainfall OR floods OR pollution OR water supply",
+            "recruitment OR jobs OR power supply OR housing",
+            "sanitation OR waste OR public safety OR festivals" if _topic == "hyderabad"
+            else "farmers OR irrigation OR crops OR procurement",
+        )
+    )
+ONE_SLIDER_TOPICS["national"]["queries"].extend([
+    'India (public health OR vaccines OR education OR NEET OR CBSE)',
+    'India (railways OR highways OR aviation OR infrastructure)',
+    'India (defence OR diplomacy OR foreign affairs OR bilateral)',
+    'India (agriculture OR farmers OR monsoon OR climate OR IMD)',
+    'India (science OR space mission OR research OR environment)',
+])
+ONE_SLIDER_TOPICS["sports"]["queries"].extend([
+    'India (boxing OR wrestling OR archery OR weightlifting OR shooting championships)',
+    'India (para sports OR paralympics OR women’s sports OR swimming OR rugby)',
+    'India (music OR concerts OR streaming series OR film festivals OR film awards)',
+])
+ONE_SLIDER_TOPICS["brief"]["queries"].extend([
+    'India (diplomacy OR defence OR international relations)',
+    'India (agriculture OR climate OR disaster relief)',
+    'India (transport OR railways OR public infrastructure)',
+])
 ONE_SLIDER_MAX = 6
 ONE_SLIDER_CANDIDATE_LIMIT = 10
 ONE_SLIDER_TITLE = {"en": "Today\u2019s headlines.", "te": "నేటి ముఖ్యాంశాలు."}
@@ -7153,6 +7179,8 @@ def _one_stale_naidu_birthday(headline: str, start: datetime, end: datetime) -> 
 
 _ONE_CATEGORY_TERMS = {
     "sports": re.compile(r"\b(?:" + "|".join([r"cricket|football|hockey|kabaddi|badminton|tennis|chess|athletics",
+                   r"boxing|wrestling|archery|weightlifting|shooting championships?|paralympics?|para sports|swimming|rugby",
+                   r"music|concerts?|streaming series|web series|singers?|oscars?|grammys?",
                    r"ipl|bcci|olympics?|fifa|icc|world cup|wimbledon|grand prix",
                    r"cinema|bollywood|tollywood|hollywood|films?|movies?|actors?|actress|ott|box office"]) + r")\b", re.I),
     "biztech": re.compile(r"\b(?:" + "|".join([r"sensex|nifty|rbi|sebi|gdp|inflation|rupee|economy|economic growth",
@@ -7162,7 +7190,7 @@ _ONE_CATEGORY_TERMS = {
                     r"hiring|layoffs?|retail|consumer spending|logistics|supply chains?|fintech|banking|insurance"]) + r")\b", re.I),
     "national": re.compile(r"\b(?:" + "|".join([r"parliament|lok sabha|rajya sabha|union cabinet|union minister|central government",
                      r"prime minister|pm modi|supreme court|election commission|nationwide",
-                     r"india|indian government|centre|central cabinet|national"]) + r")\b", re.I),
+                     r"india|indian government|indian railways|cbse|indian army|indian navy|indian air force|centre|central cabinet|national"]) + r")\b", re.I),
 }
 _ONE_CATEGORY_SECTIONS = {
     "sports": {"sport", "sports", "cricket", "entertainment"},
@@ -7180,7 +7208,7 @@ _ONE_FEDERAL_HEADLINE = re.compile(
 
 _ONE_AP_HEADLINE = re.compile(
     r"\b(?:andhra pradesh|ap (?:high court|government|cabinet|assembly|police)|"
-    r"amaravati|vijayawada|visakhapatnam|tirupati|polavaram|kotia|"
+    r"amaravati|vijayawada|visakhapatnam|tirupati|polavaram|kotia|vizag|guntur|nellore|kurnool|kakinada|kadapa|anantapur|srikakulam|apsrtc|"
     r"chandrababu|nara lokesh|lokesh|jagan mohan reddy|pawan kalyan)\b", re.I
 )
 
@@ -7212,48 +7240,101 @@ def _one_category_matches(topic: str, article: dict) -> bool:
     return section in _ONE_CATEGORY_SECTIONS[topic] or bool(_ONE_CATEGORY_TERMS[topic].search(headline))
 
 
-def _one_brief_desk(headline: str) -> str:
-    if _ONE_FEDERAL_HEADLINE.search(headline):
-        return "national"
-    for topic in ("sports", "biztech"):
-        if _ONE_CATEGORY_TERMS[topic].search(headline):
-            return topic
-    if _ONE_AP_HEADLINE.search(headline) or re.search(r"\b(?:telangana|hyderabad|ghmc)\b", headline, re.I):
-        return "regional"
-    if re.search(r"\b(?:health|schools?|floods?|weather|hospitals?|education)\b", headline, re.I):
-        return "public services"
-    return "general"
+_ONE_PUBLIC_BEATS = [
+    (name, re.compile(r"\b(?:" + terms + r")\b", re.I))
+    for name, terms in [
+        ("Health", r"health|hospitals?|vaccin\w*|dengue|clinics?|outbreaks?|medical"),
+        ("Education", r"schools?|colleges?|universit\w+|education|exams?|students?|teachers?|cbse|neet|admissions?"),
+        ("Farming", r"farmers?|agriculture|crops?|irrigation|paddy|procurement|reservoirs?"),
+        ("Transport", r"traffic|metro|railways?|trains?|buses|bus|roads?|highways?|flyovers?|airports?|aviation"),
+        ("Environment", r"weather|rains?|rainfall|monsoon|flood\w*|cyclone\w*|pollution|heatwave\w*|climate|imd|environment"),
+        ("Public services", r"water supply|drinking water|power supply|power cuts?|electricity|sanitation|waste|housing|pensions?|ration cards?"),
+        ("Employment", r"jobs?|recruitment|employment|hiring|wages?"),
+        ("Safety", r"public safety|police|accidents?|rescue|fire safety|disaster relief"),
+    ]
+]
+_ONE_MORE_BEATS = [
+    ("Courts", r"courts?|judges?|judiciary|verdicts?"),
+    ("World & defence", r"diplomacy|bilateral|foreign|defence|army|navy|air force|summit|united nations|ceasefire"),
+    ("Science", r"science|scientists?|research|space|isro"),
+    ("Elections", r"elections?|polls?|voters?|bypolls?"),
+    ("Culture", r"festivals?|heritage|tourism|exhibitions?"),
+]
+_ONE_SPORT_BEATS = [
+    ("Cricket", r"cricket|bcci|ipl|icc|t20|odi|test match"),
+    ("Music", r"music|concerts?|singers?|grammys?"),
+    ("Streaming", r"ott|streaming|web series"),
+    ("Cinema", r"films?|cinema|movies?|actors?|actress|box office|bollywood|tollywood|hollywood|oscars?"),
+    ("Football", r"football|fifa|soccer"),
+    ("Racket sports", r"badminton|tennis"),
+    ("Hockey", r"hockey"), ("Chess", r"chess"), ("Kabaddi", r"kabaddi"),
+    ("Combat sports", r"boxing|wrestling"),
+]
 
 
-def _one_brief_balanced_order(ranked: list[dict]) -> list[dict]:
-    """Keep the strongest story first and spread the early choices across desks."""
-    preferred, remaining = [], []
-    counts = Counter()
-    for story in ranked:
-        desk = _one_brief_desk(story["headline"])
-        (preferred if counts[desk] < 3 else remaining).append(story)
-        counts[desk] += 1
-    return preferred + remaining
+def _one_public_beat(headline):
+    return next((name for name, rx in _ONE_PUBLIC_BEATS if rx.search(headline)), None)
 
 
-_ONE_MARKET_HEADLINE = re.compile(
-    r"\b(?:sensex|nifty|stock markets?|equity markets?|shares?|stocks?|ipos?|"
-    r"gold rates?|gold prices?|rupee)\b", re.I
-)
+def one_news_beat(topic, headline):
+    if topic == "biztech":
+        return one_business_sector(headline)
+    if topic == "sports":
+        patterns = _ONE_SPORT_BEATS
+    else:
+        beat = _one_public_beat(headline)
+        if beat:
+            return beat
+        if topic == "brief":
+            if _ONE_CATEGORY_TERMS["sports"].search(headline):
+                return "Sports & entertainment"
+            if _ONE_CATEGORY_TERMS["biztech"].search(headline):
+                return "Business & tech"
+            if _ONE_AP_HEADLINE.search(headline) or re.search(r"\b(?:telangana|hyderabad|ghmc)\b", headline, re.I):
+                return "Regional"
+        patterns = _ONE_MORE_BEATS
+    for name, terms in patterns:
+        if re.search(r"\b(?:" + terms + r")\b", headline, re.I):
+            return name
+    if topic != "sports" and (_ONE_POLITICAL_RX.search(headline) or _ONE_FEDERAL_HEADLINE.search(headline)):
+        return "Government & politics"
+    return "Other coverage"
 
 
-def _one_business_order(stories: list[dict], headline_key: str) -> list[dict]:
-    """Reserve space for broader coverage when enough eligible stories exist."""
-    preferred, overflow = [], []
-    market_count = 0
+_ONE_BUSINESS_SECTORS = [
+    (name, re.compile(r"\b(?:" + terms + r")\b", re.I))
+    for name, terms in [
+        ("Markets", r"sensex|nifty|(?:stock|equity) markets?|share prices?|shares (?:rise|fall|jump|gain|drop|slide|rally|surge|plunge|soar|sink|climb|tumble)|stocks?|ipos?|gold (?:rates?|prices?)|rupee"),
+        ("Jobs", r"jobs?|hiring|hires?|layoffs?|lays? off|employment|wages?|salaries|workforce"),
+        ("Startups", r"start-?ups?|venture capital|seed funding|series [a-h]|unicorns?"),
+        ("Industry", r"manufactur\w*|factor(?:y|ies)|plants?|steel|energy|refiner\w*|production|automakers?"),
+        ("Economy & trade", r"exports?|imports?|tariffs?|trade|gdp|inflation|gst|economy|budget|taxes?"),
+        ("Banking & finance", r"rbi|banks?|banking|loans?|credit|insurance|upi|payments?|lending|interest rates?"),
+        ("Retail", r"retail\w*|e-commerce|ecommerce|stores?|consumer\w*|shoppers?|fmcg|quick commerce"),
+        ("Technology", r"ai|artificial intelligence|tech|technology|software|chips?|semiconductors?|telecom|smartphones?|data cent(?:re|er)s?|cloud|isro"),
+    ]
+]
+
+
+def one_business_sector(headline: str) -> str:
+    return next((name for name, pattern in _ONE_BUSINESS_SECTORS if pattern.search(headline)), "Other business")
+
+
+def _one_news_order(stories: list[dict], headline_key: str, topic: str) -> list[dict]:
+    """Offer one story per beat first, keeping source rank within each round."""
+    counts = {}
+    ranked = []
     for story in stories:
-        if _ONE_MARKET_HEADLINE.search(story[headline_key]):
-            market_count += 1
-            if market_count > 3:
-                overflow.append(story)
-                continue
-        preferred.append(story)
-    return preferred + overflow
+        sector = one_news_beat(topic, story[headline_key])
+        prior = counts.get(sector, 0)
+        counts[sector] = prior + 1
+        overflow = sector == "Markets" and prior >= 3
+        ranked.append(((overflow, prior), story))
+    return [story for _, story in sorted(ranked, key=lambda pair: pair[0])]
+
+
+def _one_business_order(stories, headline_key):
+    return _one_news_order(stories, headline_key, "biztech")
 
 
 def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MODEL, *, edition: str = "daily") -> dict:
@@ -7311,8 +7392,10 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
             a.get("publisher_section") == cfg["state"] or _rx(_WRAP_OWN_PLACES[cfg["state"]]).search(h)
         )):
             dropped["about another state or country"] += 1
-        elif cfg["political"] and not _ONE_POLITICAL_RX.search(h):
-            dropped["not about political personalities or policy"] += 1
+        elif cfg["political"] and _ONE_CATEGORY_TERMS["sports"].search(h) and not _ONE_POLITICAL_RX.search(h):
+            dropped["sports or entertainment"] += 1
+        elif cfg["political"] and not (_ONE_POLITICAL_RX.search(h) or _one_public_beat(h)):
+            dropped["outside politics, policy or public services"] += 1
         elif topic == "hyderabad" and not (a.get("publisher_section") == "hyderabad" or _HYDERABAD_RX.search(h)):
             dropped["not about Hyderabad"] += 1
         elif not _one_category_matches(topic, a):
@@ -7351,10 +7434,7 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
         story["last_seen"].timestamp() if story.get("last_seen") else 0,
         len(story["outlets"]),
     ), reverse=True)
-    if topic == "brief":
-        ranked = _one_brief_balanced_order(ranked)
-    elif topic == "biztech":
-        ranked = _one_business_order(ranked, "headline")
+    ranked = _one_news_order(ranked, "headline", topic)
     top = ranked[:ONE_SLIDER_CANDIDATE_LIMIT + 6]
     for i, story in enumerate(top, 1):
         story["cid"] = f"H{i}"
@@ -7378,8 +7458,7 @@ def gather_one_slider(topic: str, day=None, client=None, model: str = DEFAULT_MO
     before_date_check = len(items)
     items = [item for item in items if item["links"]]
     rejected = before_date_check - len(items)
-    if topic == "biztech":
-        items = _one_business_order(items, "original")
+    items = _one_news_order(items, "original", topic)
     items = items[:ONE_SLIDER_CANDIDATE_LIMIT]
     if rejected:
         dropped["outside the publisher publication window"] += rejected
