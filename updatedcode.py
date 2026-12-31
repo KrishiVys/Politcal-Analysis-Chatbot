@@ -97,7 +97,7 @@ USAGE
     python updatedcode.py --wrap                          # both states, today (India time)
     python updatedcode.py --wrap telangana --save
     python updatedcode.py --wrap ap --date 2026-10-09 --pdf
-    python updatedcode.py --wrap --from-date 2026-10-01 --to-date 2026-10-07 --save   # a date range (max 31 days)
+    python updatedcode.py --wrap --from-date 2026-10-01 --to-date 2026-10-07 --save   # a date range (max 366 days)
     python updatedcode.py --wrap telangana --wrap-party BRS               # one party's news in AP/Telangana
     python updatedcode.py --carousel --save --pdf                         # DRAFT 10-slide daily news carousel
     (In interactive mode, typing "daily wrap", "today's news telangana",
@@ -111,7 +111,7 @@ Flags:
     --no-reddit --no-x --no-youtube --no-ads --no-telegram --no-brave --no-social-news
     --x-always   also call the X API even when Brave already found enough X results
     --wrap [both|ap|telangana]   news wrap-up instead of a report
-        --date YYYY-MM-DD for one day, or --from-date/--to-date for a range of days (max 31)
+        --date YYYY-MM-DD for one day, or --from-date/--to-date for a range of days (max 366)
 
 Every report includes TOP STORIES: the period's coverage grouped so that the
 same story from several outlets counts once, ranked by how many separate
@@ -2424,7 +2424,7 @@ WRAP_OTHER = "Other"
 WRAP_SECTION_CAPS = {"government": 8, "policy": 8, "ministries": 12, "courts": 10}
 WRAP_OTHER_CAP = 12
 WRAP_CANDIDATE_STORIES = 200
-WRAP_MAX_DAYS = 31
+WRAP_MAX_DAYS = 366
 # Over a date range, an ongoing story often goes quiet for a few days and then
 # resurfaces (approved on Monday, work starts Friday). Items up to this many days
 # after a story's latest item still join it, so it shows as ONE story with its
@@ -2661,10 +2661,16 @@ def detect_wrap_range(text: str, today=None):
     "weekly" -- otherwise None (the caller then uses its own default dates)."""
     t = (text or "").lower()
     today = today or ist_today()
-    m = re.search(r"\b(?:last|past|previous)\s+(\d{1,2})\s+days?\b", t)
+    m = re.search(r"\b(?:last|past|previous)\s+(\d{1,4})\s+days?\b", t)
     if m:
-        n = max(1, min(int(m.group(1)), WRAP_MAX_DAYS))
-        return today - timedelta(days=n - 1), today
+        return today - timedelta(days=int(m.group(1)) - 1), today
+    if re.search(r"\b(?:yearly|annual|this year|last year|previous year|year to date)\b", t):
+        year_match = re.search(r"\b(?:19|20)\d{2}\b", t)
+        year = int(year_match.group()) if year_match else today.year - int(bool(
+            re.search(r"\b(?:last|previous) year\b", t)))
+        start = today.replace(year=year, month=1, day=1)
+        end = start.replace(month=12, day=31)
+        return start, today if year == today.year else end
     if re.search(r"\b(this week|weekly|last week|past week|week'?s)\b", t):
         return today - timedelta(days=6), today
     if "yesterday" in t:
@@ -2709,11 +2715,18 @@ def ist_range_window(start_day, end_day) -> tuple:
 
 
 def _date_chunks(start_day, end_day, max_chunks: int = 8) -> list:
-    """Split a date range into at most max_chunks consecutive pieces (one per
+    """Split long ranges by calendar month and shorter ones into at most max_chunks pieces (one per
     day for ranges up to a week). Google News returns at most ~100 results
     per search, so one search over a whole week or month would silently miss
     most of the coverage -- searching piece by piece avoids that."""
     days = (end_day - start_day).days + 1
+    if days > 31:
+        chunks, cursor = [], start_day
+        while cursor <= end_day:
+            next_month = (cursor.replace(day=1) + timedelta(days=32)).replace(day=1)
+            chunks.append((cursor, min(end_day, next_month - timedelta(days=1))))
+            cursor = next_month
+        return chunks
     size = max(1, -(-days // max_chunks))
     out, d = [], start_day
     while d <= end_day:
@@ -3056,7 +3069,7 @@ def _story_tags(s: dict, multi: bool) -> str:
 
 
 def _wrap_system_prompt(multi_day: bool = False, party=None, state_key: str = "") -> str:
-    period = "a period of several days" if multi_day else "one day"
+    period = "the selected date range" if multi_day else "one day"
     party_intro, party_rule = "", ""
     if party and party.get("kind") in ("leader", "region"):
         who = party["name"]
@@ -3414,9 +3427,33 @@ def gather_daily_wrap(states_choice: str = "both", day=None, client=None, model:
                                              "at": f"{utc_now() + IST_OFFSET:%H:%M}"}
         status[f"{label} news"] = st_status
         ignore = {w for w in re.findall(r"[a-z]+", label.lower())}
-        candidates = build_top_stories({"headlines": articles, "social_news": []}, ignore_words=list(ignore),
+        if days > 31:
+            monthly = {}
+            for article in articles:
+                stamp = article.get("date_parsed")
+                if stamp:
+                    local_day = (stamp + IST_OFFSET).date()
+                    if start_day <= local_day <= end_day:
+                        monthly.setdefault(local_day.strftime("%Y-%m"), []).append(article)
+            articles = [a for group in monthly.values() for a in group]
+            months = [cs.strftime("%Y-%m") for cs, _ in _date_chunks(start_day, end_day)]
+            missing = [m for m in months if m not in monthly]
+            status[f"{label} monthly coverage"] = (
+                f"Articles found in {len(monthly)} of {len(months)} months"
+                + (". No dated reports for " + ", ".join(missing) if missing else ""))
+            # Keep large news months from filling the entire candidate pool.
+            pools = [build_top_stories({"headlines": group}, ignore_words=list(ignore),
                                        max_stories=WRAP_CANDIDATE_STORIES,
-                                       window_days=WRAP_STORY_GAP_DAYS_RANGE if multi else 1)
+                                       window_days=WRAP_STORY_GAP_DAYS_RANGE)
+                     for group in monthly.values()]
+            candidates = [story for rank in range(max(map(len, pools), default=0))
+                          for story in sorted((pool[rank] for pool in pools if rank < len(pool)),
+                                              key=lambda x: len(x["outlets"]), reverse=True)
+                          ][:WRAP_CANDIDATE_STORIES]
+        else:
+            candidates = build_top_stories({"headlines": articles, "social_news": []}, ignore_words=list(ignore),
+                                           max_stories=WRAP_CANDIDATE_STORIES,
+                                           window_days=WRAP_STORY_GAP_DAYS_RANGE if multi else 1)
         for s in candidates:
             s.update(classify_cluster(s))
         by_section = select_wrap_stories(candidates, multi, party_mode=bool(pinfo))
