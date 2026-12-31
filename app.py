@@ -1611,10 +1611,17 @@ with st.sidebar:
     elif wrap_focus != "All news":
         wrap_party = wrap_focus
     today_ist = uc.ist_today()
-    wrap_period = st.radio("Period", ["Single day", "Date range"], horizontal=True, key="opt_wrap_period")
+    wrap_period = st.radio("Period", ["Single day", "Date range", "Yearly wrap"], horizontal=True, key="opt_wrap_period")
     if wrap_period == "Single day":
         wrap_start = wrap_end = st.date_input("Day", value=today_ist, max_value=today_ist, key="opt_wrap_day")
+    elif wrap_period == "Yearly wrap":
+        wrap_year = int(st.number_input("Calendar year", min_value=1900, max_value=today_ist.year,
+                                        value=today_ist.year - 1, step=1, key="opt_wrap_year"))
+        wrap_start = date(wrap_year, 1, 1)
+        wrap_end = min(date(wrap_year, 12, 31), today_ist)
+        st.caption(uc.wrap_period_text(wrap_start, wrap_end))
     else:
+        st.caption("Choose up to 366 days, including periods that cross calendar years.")
         c1, c2 = st.columns(2)
         wrap_start = c1.date_input("From", value=today_ist - timedelta(days=6), max_value=today_ist,
                                    key="opt_wrap_from")
@@ -1622,7 +1629,9 @@ with st.sidebar:
     wrap_range_error = None
     try:
         wrap_days = uc.validate_wrap_range(wrap_start, wrap_end)
-        if wrap_days > 1:
+        if wrap_days > 31:
+            st.caption(f"{wrap_days} days · Monthly searches may take longer. Older coverage depends on source availability.")
+        elif wrap_days > 1:
             st.caption(f"{wrap_days} days -- the summary covers the whole period, not just the latest day.")
     except ValueError as e:
         wrap_range_error = str(e)
@@ -1804,7 +1813,7 @@ with st.expander("ℹ️ How this works"):
         "Politicians and parties each get their own set of sections.\n"
         "4. Use the tabs to see the top stories (the same story from several outlets grouped together, most "
         "widely carried first), the timeline, headlines, and social posts, and download the report as Markdown or PDF.\n"
-        "5. For a **news wrap-up of Andhra Pradesh and/or Telangana** -- one day or a date range of up to 31 days -- "
+        "5. For a **news wrap-up of Andhra Pradesh and/or Telangana** -- one day or a date range of up to 366 days -- "
         "use the wrap-up section at the top of the sidebar, or type \"daily wrap\" / \"weekly wrap\" in the chat box. "
         "Set **Focus** to a party (or type e.g. \"BRS wrap\") for a wrap-up about that party in these states.\n"
         "6. For a ten-slide **daily news carousel** (a DRAFT for editorial review, with sources, verification "
